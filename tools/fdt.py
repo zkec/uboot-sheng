@@ -29,7 +29,7 @@ def properties(data):
         else:require(False,'Unknown FDT token')
     require(False,'FDT terminator missing')
 
-def prepare_control(source,cmdline,work,dtc):
+def prepare_control(source,cmdline,work,dtc,*,preserve_switches=False):
     props=properties(source)
     require(b'xiaomi,sheng' in props.get(('/','compatible'),b'').split(b'\0'),'DTB must identify xiaomi,sheng')
     require('/chosen' in {p for p,k in props},'DTB has no chosen node')
@@ -60,12 +60,12 @@ def prepare_control(source,cmdline,work,dtc):
  };
 };
 '''.replace('PHANDLE',hex(phandle)).replace('CMDLINE',escaped)
-    if any(p.startswith('/gpio-keys') for p,k in props):
+    if not preserve_switches and any(p.startswith('/gpio-keys') for p,k in props):
         extra+='&{/gpio-keys} { /delete-node/ event-hall-sensor; /delete-node/ event-tablet-mode; };\n'
     (work/'control.dts').write_text((work/'linux-source.dts').read_text()+extra)
     run([dtc,'-I','dts','-O','dtb','-o',work/'control.dtb',work/'control.dts'])
     result=(work/'control.dtb').read_bytes();new=properties(result)
     # Every non-UI property outside these three nodes must remain unchanged.
-    def touched(p):return p=='/chosen' or p.startswith('/chosen/framebuffer') or p=='/reserved-memory/splash_region' or p.startswith('/gpio-keys/event-hall-sensor') or p.startswith('/gpio-keys/event-tablet-mode')
+    def touched(p):return p=='/chosen' or p.startswith('/chosen/framebuffer') or p=='/reserved-memory/splash_region' or (not preserve_switches and (p.startswith('/gpio-keys/event-hall-sensor') or p.startswith('/gpio-keys/event-tablet-mode')))
     require({k:v for k,v in props.items() if not touched(k[0])}=={k:v for k,v in new.items() if not touched(k[0])},'Unexpected control DTB modification')
     return result

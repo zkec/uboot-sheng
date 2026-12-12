@@ -1,0 +1,99 @@
+diff --git a/arch/arm/mach-snapdragon/Kconfig b/arch/arm/mach-snapdragon/Kconfig
+--- a/arch/arm/mach-snapdragon/Kconfig
++++ b/arch/arm/mach-snapdragon/Kconfig
+@@ -1,4 +1,10 @@
+ if ARCH_SNAPDRAGON
++
++config SHENG_DIRECT_MENU
++	bool "Direct boot menu for the Xiaomi Pad 6S Pro"
++	depends on ARM64
++	help
++	  Use the board tree and payload directory packed into a Sheng boot image.
+ 
+ config SYS_SOC
+ 	default "snapdragon"
+diff --git a/arch/arm/cpu/armv8/start.S b/arch/arm/cpu/armv8/start.S
+--- a/arch/arm/cpu/armv8/start.S
++++ b/arch/arm/cpu/armv8/start.S
+@@ -53,6 +53,9 @@
+ 	.quad	__bss_end - _start
+ 
+ reset:
++#ifdef CONFIG_SHENG_DIRECT_MENU
++	b	sheng_entry_guard
++#endif
+ 	/* Allow the board to save important registers */
+ 	b	save_boot_params
+ .globl	save_boot_params_ret
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -210,6 +210,35 @@
+ 	bool internal_valid, external_valid;
+ 	int ret = -ENODATA;
+ 
++#ifdef CONFIG_SHENG_DIRECT_MENU
++	/* x0 came from ABL; it remains the original Android handoff. */
++	extern void *sheng_prepare_fdt(const void *original, uintptr_t base);
++	const fdt64_t *arena;
++	uintptr_t base;
++	int chosen, len;
++
++	asm("adrp %0, _start\n\tadd %0, %0, :lo12:_start" : "=r"(base));
++	*fdtp = sheng_prepare_fdt((void *)get_prev_bl_fdt_addr(), base);
++	if (!*fdtp)
++		return -EINVAL;
++	ret = qcom_parse_memory(*fdtp);
++	if (ret)
++		return ret;
++
++	/* Keep the complete bank list for Linux. U-Boot relocates and allocates
++	 * its stack and heap within the separately validated arena.
++	 */
++	chosen = fdt_path_offset(*fdtp, "/chosen");
++	arena = fdt_getprop(*fdtp, chosen, "sheng,uboot-arena", &len);
++	if (!arena || len != 16)
++		return -EINVAL;
++	gd->ram_base = get_unaligned_be64(arena);
++	gd->ram_size = get_unaligned_be64(arena + 1);
++	qcom_boot_source = QCOM_BOOT_SOURCE_ANDROID;
++	qcom_psci_fixup(*fdtp);
++	return 0;
++#endif
++
+ 	internal_fdt = (struct fdt_header *)*fdtp;
+ 	external_fdt = (struct fdt_header *)get_prev_bl_fdt_addr();
+ 	external_valid = external_fdt && !fdt_check_header(external_fdt);
+@@ -525,6 +554,32 @@
+ 	u32 status = 0, fdt_status = 0;
+ 	phys_addr_t addr;
+ 	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
++
++#ifdef CONFIG_SHENG_DIRECT_MENU
++	int chosen = fdt_path_offset(fdt_blob, "/chosen");
++	int len;
++	const void *target = fdt_getprop(fdt_blob, chosen, "sheng,os-fdt", &len);
++	const void *fit;
++	u64 os_fdt;
++
++	if (!target || len != 8 || fdt_totalsize(fdt_blob) > SZ_2M - SZ_64K)
++		return -EINVAL;
++	os_fdt = get_unaligned_be64(target);
++	fit = fdt_getprop(fdt_blob, chosen, "sheng,linux-fit", &len);
++	if (!fit || len != 8)
++		return -EINVAL;
++
++	/* The early board hook validated both addresses. Linux edits a
++	 * separate copy; the menu's active control tree stays intact.
++	 */
++	memcpy((void *)(uintptr_t)os_fdt, fdt_blob, fdt_totalsize(fdt_blob));
++	if (env_set_hex("fdt_addr_r", os_fdt) ||
++	    env_set_hex("sheng_linux_fit", get_unaligned_be64(fit)))
++		return -EINVAL;
++	configure_env();
++	qcom_show_boot_source();
++	return 0;
++#endif
+ 
+ 	/* We need to be fairly conservative here as we support boards with just 1G of TOTAL RAM */
+ 	status |= !lmb_alloc(SZ_128M, &addr) ?

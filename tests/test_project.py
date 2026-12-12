@@ -137,6 +137,27 @@ class InstallTests(unittest.TestCase):
                 with self.assertRaises(Error):self.invoke(write=True)
                 self.assertEqual(self.node.read_bytes(),self.old)
 
+    def test_direct_candidate_matches_qa_and_preserves_legacy_tail(self):
+        self.base['device'] = 'sheng'
+        (self.capture/'capture.json').write_text(json.dumps(self.base))
+        report = {
+            'boot_mode': 'direct-uboot', 'device': 'sheng', 'synthetic': False,
+            'installation_supported': True, 'direct_entry_qa_passed': True,
+            'slot_switch_enabled': False, 'boot_capacity': len(self.old),
+            'image_bytes': len(self.new), 'image_sha256': self.report['image_sha256'],
+        }
+        (self.candidate/'report.json').write_text(json.dumps(report))
+        qa = self.candidate/'qa.json'
+        qa.write_text(json.dumps({'image_sha256': 'stale'}))
+        with self.assertRaisesRegex(Error, 'different image'):
+            self.invoke(write=True)
+        self.assertEqual(self.node.read_bytes(), self.old)
+        qa.write_text(json.dumps({'image_sha256': report['image_sha256']}))
+        self.invoke(write=True)
+        self.assertEqual(self.node.read_bytes(), self.new + self.old[len(self.new):])
+        self.invoke(restore=True)
+        self.assertEqual(self.node.read_bytes(), self.old)
+
 class PublicationTests(unittest.TestCase):
     def test_private_files_never_enter_release(self):
         with tempfile.TemporaryDirectory() as tmp:

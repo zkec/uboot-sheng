@@ -1,0 +1,23 @@
+diff --git a/drivers/button/button-gpio.c b/drivers/button/button-gpio.c
+index 31b85c81..daf48d94 100644
+--- a/drivers/button/button-gpio.c
++++ b/drivers/button/button-gpio.c
+@@ -9,6 +9,7 @@
+ #include <dm/uclass-internal.h>
+ #include <log.h>
+ #include <asm/gpio.h>
++#include <dt-bindings/input/input.h>
+ 
+ struct button_gpio_priv {
+ 	struct gpio_desc gpio;
+@@ -90,6 +91,10 @@ static int button_gpio_bind(struct udevice *parent)
+ 		struct button_uc_plat *uc_plat;
+ 		const char *label;
+ 
++		/* Lid and tablet-mode switches are not keyboard buttons. */
++		if (ofnode_read_u32_default(node, "linux,input-type", EV_KEY) != EV_KEY)
++			continue;
++
+ 		label = ofnode_read_string(node, "label");
+ 		if (!label) {
+ 			debug("%s: node %s has no label\n", __func__,
